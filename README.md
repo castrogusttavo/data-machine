@@ -1,150 +1,237 @@
-# Steel Control
+# Inventory Agent
 
-## Visão Geral
+Agente de inventário de hardware e descoberta de rede para **Windows** e **Linux**.
+Coleta informações de hardware, SO e rede, salva em um banco MySQL e sincroniza com o CMDB do ServiceDesk.
 
-O **Steel Control** é um sistema de **monitoramento de produtividade** escrito em **Go**, voltado para coleta, consolidação e análise de atividades do usuário em estações de trabalho.
+## Funcionalidades
 
-O foco do sistema é gerar **dados confiáveis de uso**, não fazer julgamento, gamificação ou UI. Ele coleta, normaliza e disponibiliza informações para consumo posterior.
-
----
-
-## Responsabilidade do Sistema
-
-O Steel Control é responsável por:
-
-1. Coletar atividades do usuário (aplicações, navegação, tempo ativo)
-2. Consolidar dados em uma estrutura padronizada
-3. Executar de forma contínua e previsível
-4. Permitir atualização e evolução controlada do agente
-
-O sistema **não** é dashboard, **não** é sistema de RH e **não** faz avaliação humana. Ele apenas mede.
-
----
-
-## Stack
-
-* **Linguagem**: Go
-* **Runtime**: Binário nativo
-* **Execução**: Windows
-* **Dependências**: Go Modules
-
----
-
-## Estrutura de Pastas
-
-```
-.
-├── scripts/            # Módulos de coleta por funcionalidade
-│   ├── user_activity.go   # Atividade do usuário
-│   ├── application_usage.go # Uso de aplicações
-│   ├── browser_history.go # Histórico de navegação
-│   └── ...
-├── config.json         # Configuração base (ambiente de teste)
-├── main.go             # Orquestração principal do agente
-├── update.go           # Lógica de atualização do sistema
-├── go.mod              # Definição do módulo
-├── go.sum              # Lockfile de dependências
-```
-
-Cada arquivo em `scripts/` representa uma responsabilidade isolada de coleta.
-
----
+- **Modo AGENTE** — coleta hardware (CPU, memória, disco, GPU, placa-mãe, rede), SO, IP/MAC/hostname/usuário e envia ao banco.
+- **Modo MASTER** — faz tudo do agente + varredura de rede para descobrir impressoras, relógios de ponto, switches e outros dispositivos.
+- Criação automática de tabelas no banco (migração).
+- Auto-registro do agente na primeira execução.
+- Sincronização automática com o CMDB (`servicedesk_ci`).
 
 ## Pré-requisitos
 
-* Go (versão compatível com `go.mod`)
-* Windows 10 / Windows Server
-* Permissões adequadas para leitura de processos e eventos do sistema
+| Requisito | Versão mínima |
+|-----------|---------------|
+| Go        | 1.21          |
+| MySQL     | 5.7+ / 8.0+   |
 
----
+### Linux (extras opcionais)
 
-## Clonando o Projeto
+Estes pacotes melhoram a coleta mas **não são obrigatórios** — o agente funciona sem eles:
 
 ```bash
-git clone https://github.com/StratusTI/SteelControll.git
-cd SteelControll
+# Debian/Ubuntu
+sudo apt install pciutils dmidecode
+
+# RHEL/Fedora
+sudo dnf install pciutils dmidecode
 ```
 
----
+| Pacote       | Para quê                                      | Sem ele                                |
+|--------------|-----------------------------------------------|----------------------------------------|
+| `pciutils`   | Detectar GPU via `lspci`                       | GPU não é listada                      |
+| `dmidecode`  | Detalhes por pente de RAM (fabricante, modelo) | Mostra apenas o total via `/proc/meminfo` |
+
+> `dmidecode` precisa de **root** para funcionar. Sem root, o fallback `/proc/meminfo` é usado automaticamente.
 
 ## Configuração
 
-Arquivo `config.json` define parâmetros de execução (ex: ambiente, grupos de teste, flags de coleta).
+Crie um arquivo `config.json` no mesmo diretório do binário (ou passe o caminho via flag `-config`):
 
-Qualquer mudança de comportamento deve ser refletida nesse arquivo ou em um mecanismo de configuração equivalente.
+```json
+{
+  "database": {
+    "driver": "mysql",
+    "host": "10.25.100.18",
+    "port": "3306",
+    "database": "servicedesk",
+    "username": "root",
+    "password": "sua_senha"
+  }
+}
+```
 
----
+## Compilação
 
-## Build do Sistema
+### Windows
+
+```powershell
+go build -o inventory-agent.exe .
+```
+
+### Linux
 
 ```bash
-go build -ldflags="-s -w -H windowsgui" -o Produtividade.exe main.go
+go build -o inventory-agent .
 ```
 
-O binário gerado contém o agente completo.
+### Cross-compile (Windows -> Linux)
 
----
+```powershell
+$env:GOOS="linux"; $env:GOARCH="amd64"; go build -o inventory-agent .
+```
 
-## Execução
+### Cross-compile (Linux -> Windows)
 
 ```bash
-./Produtividade.exe
+GOOS=windows GOARCH=amd64 go build -o inventory-agent.exe .
 ```
 
-O processo deve ser executado de forma contínua. A estratégia de inicialização (serviço, scheduler, startup) depende do ambiente.
+## Uso
 
----
+### Modo AGENTE (padrão)
 
-## Fluxo de Funcionamento (Alto Nível)
+Coleta hardware e SO da máquina local e salva no banco.
 
-```
-[ Sistema Operacional ]
-          ↓
-       Scripts
-          ↓
-   Consolidação
-          ↓
-       main.go
-          ↓
-   Saída / Persistência
+```bash
+# Windows
+inventory-agent.exe
+
+# Linux
+./inventory-agent
 ```
 
-* Os scripts **não se comunicam entre si**
-* O `main.go` orquestra execução, intervalos e consolidação
-* `update.go` trata evolução controlada do agente
+### Modo MASTER
 
----
+Coleta hardware + faz varredura de rede para descobrir dispositivos.
 
-## Versionamento
+```bash
+# Forçar modo MASTER via flag
+./inventory-agent -master
 
-* Git como controle de versão
-* Branch principal: `main`
-* Commits pequenos e funcionais
-* Mudanças estruturais exigem revisão do fluxo
+# MASTER com rede(s) específica(s)
+./inventory-agent -master -network "192.168.1.0/24,10.0.0.0/24"
 
----
+# Config customizado
+./inventory-agent -config /etc/inventory/config.json
+```
 
-## Boas Práticas do Projeto
+### Ativar MASTER pelo banco de dados
 
-* Manter scripts desacoplados
-* Evitar dependências cruzadas entre módulos
-* Não misturar coleta com decisão de negócio
-* Testar novos scripts em ambiente controlado
+Sem precisar da flag `-master`, defina direto no banco:
 
----
+```sql
+-- Tornar uma máquina MASTER
+UPDATE inv_agent_config SET is_master = 1 WHERE mac_address = 'AA:BB:CC:DD:EE:FF';
 
-## Onboarding Rápido
+-- Definir as redes a varrer (opcional — se não definir, auto-detecta)
+UPDATE inv_agent_config SET network_ranges = '["192.168.1.0/24","10.0.0.0/24"]'
+WHERE mac_address = 'AA:BB:CC:DD:EE:FF';
+```
 
-1. Instalar Go
-2. Clonar o repositório
-3. Ajustar `config.json` se necessário
-4. Rodar `go build`
-5. Executar o binário em ambiente de teste
+### Flags disponíveis
 
-Se você entendeu o papel de `scripts`, `main.go` e `update.go`, você já entendeu o sistema.
+| Flag        | Descrição                                           | Padrão         |
+|-------------|-----------------------------------------------------|----------------|
+| `-master`   | Forçar modo MASTER (ignora config do banco)          | `false`        |
+| `-network`  | Rede(s) a varrer, separadas por vírgula              | auto-detecta   |
+| `-config`   | Caminho para o `config.json`                         | `config.json`  |
 
----
+## Executando como serviço
 
-## Licença
+### Linux (systemd)
 
-Privado / Uso interno
+Crie o arquivo `/etc/systemd/system/inventory-agent.service`:
+
+```ini
+[Unit]
+Description=Inventory Agent
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/inventory-agent/inventory-agent -config /opt/inventory-agent/config.json
+WorkingDirectory=/opt/inventory-agent
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Para executar periodicamente, crie um timer `/etc/systemd/system/inventory-agent.timer`:
+
+```ini
+[Unit]
+Description=Inventory Agent Timer
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now inventory-agent.timer
+```
+
+### Windows (Agendador de Tarefas)
+
+```powershell
+schtasks /create /tn "InventoryAgent" /tr "C:\inventory-agent\inventory-agent.exe" /sc hourly /ru SYSTEM
+```
+
+## Fontes de dados por plataforma
+
+### Windows
+
+Coleta via **WMI** (Windows Management Instrumentation) — não precisa de privilégios extras.
+
+| Componente  | Classe WMI                  |
+|-------------|-----------------------------|
+| CPU         | `Win32_Processor`           |
+| Memória     | `Win32_PhysicalMemory`      |
+| Disco       | `Win32_DiskDrive`           |
+| GPU         | `Win32_VideoController`     |
+| Placa-mãe   | `Win32_BaseBoard` + `Win32_BIOS` |
+| Rede        | `Win32_NetworkAdapter`      |
+| SO          | `Win32_OperatingSystem`     |
+
+### Linux
+
+Coleta via `/proc`, `/sys` e comandos do sistema.
+
+| Componente  | Fonte                                            |
+|-------------|--------------------------------------------------|
+| CPU         | `/proc/cpuinfo`                                  |
+| Memória     | `dmidecode -t memory` (root) ou `/proc/meminfo`  |
+| Disco       | `/sys/block/*/device/{model,vendor}`, `/sys/block/*/size` |
+| GPU         | `lspci` + `/sys/class/drm/` ou `nvidia-smi`      |
+| Placa-mãe   | `/sys/class/dmi/id/board_{vendor,name,serial}`   |
+| Rede        | `/sys/class/net/*/`                              |
+| SO          | `/etc/os-release` + `/proc/version`              |
+
+## Tabelas criadas automaticamente
+
+| Tabela                   | Descrição                                         |
+|--------------------------|---------------------------------------------------|
+| `inv_agent_config`       | Configuração dos agentes (MASTER, redes, intervalo) |
+| `inv_device`             | Dispositivos locais (hardware, SO, IP/MAC)         |
+| `inv_hardware_component` | Componentes de hardware por dispositivo            |
+| `inv_network_device`     | Dispositivos descobertos na rede (modo MASTER)     |
+
+## Descoberta de rede (MASTER)
+
+O modo MASTER faz varredura em duas fases:
+
+1. **Ping** — descobre hosts ativos (100 pings simultâneos, com fallback TCP nas portas 80/443/445/135/22)
+2. **Port scan** — identifica serviços nos hosts ativos (50 scans simultâneos)
+
+Portas verificadas: `80, 443, 9100, 631, 515, 23, 9400, 4370, 7788`
+
+Classificação automática:
+
+| Tipo      | Critério                                              |
+|-----------|-------------------------------------------------------|
+| `printer` | Portas 9100/631/515, keywords HTTP (HP, Ricoh, Xerox...) |
+| `ponto`   | Portas 9400/4370/7788, keywords (Control iD, Henry...)  |
+| `switch`  | Keywords HTTP (Catalyst, ProCurve, EdgeSwitch...)       |
+| `outro`   | Qualquer host ativo sem classificação específica        |
+
+Resolução de hostname: NetBIOS (UDP 137) -> mDNS (UDP 5353) -> Reverse DNS.
+
+Fabricante: consulta à API `macvendors.com` pelo MAC (com cache e rate limit).

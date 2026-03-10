@@ -1,0 +1,21 @@
+# Binários
+*.exe
+inventory-agent
+inventory-agent-*
+
+# Configuração com credenciais
+config.json
+
+# Logs
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code
+.claude/

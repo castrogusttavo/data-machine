@@ -1,0 +1,113 @@
+package main
+
+import (
+	"database/sql"
+	"log"
+)
+
+func MigrateDB(db *sql.DB) error {
+	stmts := []struct {
+		name string
+		sql  string
+	}{
+		{"inv_agent_config", sqlCreateAgentConfig},
+		{"inv_device", sqlCreateDevice},
+		{"inv_hardware_component", sqlCreateHardwareComponent},
+		{"inv_network_device", sqlCreateNetworkDevice},
+	}
+
+	for _, s := range stmts {
+		if _, err := db.Exec(s.sql); err != nil {
+			return err
+		}
+		log.Printf("  tabela %s: OK", s.name)
+	}
+	return nil
+}
+
+const sqlCreateAgentConfig = `
+CREATE TABLE IF NOT EXISTS inv_agent_config (
+  id                    INT(11) NOT NULL AUTO_INCREMENT,
+  empresa_id            INT(11) NOT NULL DEFAULT 1,
+  hostname              VARCHAR(160) NOT NULL,
+  mac_address           VARCHAR(32)  NOT NULL,
+  is_master             TINYINT(1)   NOT NULL DEFAULT 0,
+  network_ranges        TEXT DEFAULT NULL,
+  scan_interval_minutes INT(11)      NOT NULL DEFAULT 60,
+  descricao             VARCHAR(255) DEFAULT NULL,
+  ativo                 TINYINT(1)   NOT NULL DEFAULT 1,
+  created_at            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_mac (mac_address),
+  KEY idx_master (is_master, ativo)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
+
+const sqlCreateDevice = `
+CREATE TABLE IF NOT EXISTS inv_device (
+  id            BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+  empresa_id    INT(11)    NOT NULL DEFAULT 1,
+  ci_id         BIGINT(20) UNSIGNED DEFAULT NULL,
+  hostname      VARCHAR(160) DEFAULT NULL,
+  username      VARCHAR(120) DEFAULT NULL,
+  ip_address    VARCHAR(45)  DEFAULT NULL,
+  mac_address   VARCHAR(32)  DEFAULT NULL,
+  os_name       VARCHAR(160) DEFAULT NULL,
+  os_version    VARCHAR(80)  DEFAULT NULL,
+  os_arch       VARCHAR(20)  DEFAULT NULL,
+  os_build      VARCHAR(30)  DEFAULT NULL,
+  agent_version VARCHAR(20)  NOT NULL DEFAULT '1.0.0',
+  last_seen     DATETIME     DEFAULT NULL,
+  status        ENUM('online','offline','unknown') NOT NULL DEFAULT 'online',
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_mac (mac_address),
+  KEY idx_hostname (hostname),
+  KEY idx_ip (ip_address),
+  KEY idx_ci (ci_id),
+  KEY idx_status (status, last_seen)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
+
+const sqlCreateHardwareComponent = `
+CREATE TABLE IF NOT EXISTS inv_hardware_component (
+  id             BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+  device_id      BIGINT(20) UNSIGNED NOT NULL,
+  component_type ENUM('cpu','memory','disk','gpu','motherboard','network') NOT NULL,
+  manufacturer   VARCHAR(120) DEFAULT NULL,
+  model          VARCHAR(160) DEFAULT NULL,
+  serial_number  VARCHAR(120) DEFAULT NULL,
+  capacity       VARCHAR(60)  DEFAULT NULL,
+  additional_info LONGTEXT    DEFAULT NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_device (device_id),
+  KEY idx_type   (device_id, component_type),
+  CONSTRAINT fk_hw_device FOREIGN KEY (device_id)
+    REFERENCES inv_device (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
+
+const sqlCreateNetworkDevice = `
+CREATE TABLE IF NOT EXISTS inv_network_device (
+  id            BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+  empresa_id    INT(11)    NOT NULL DEFAULT 1,
+  device_type   ENUM('printer','ponto','switch','ap','camera','servidor','outro') NOT NULL DEFAULT 'outro',
+  nome          VARCHAR(160) DEFAULT NULL,
+  ip_address    VARCHAR(45)  NOT NULL,
+  mac_address   VARCHAR(32)  DEFAULT NULL,
+  hostname      VARCHAR(160) DEFAULT NULL,
+  manufacturer  VARCHAR(120) DEFAULT NULL,
+  open_ports    VARCHAR(255) DEFAULT NULL,
+  http_title    VARCHAR(255) DEFAULT NULL,
+  status        ENUM('online','offline','unknown') NOT NULL DEFAULT 'online',
+  extra_info    LONGTEXT     DEFAULT NULL,
+  discovered_by VARCHAR(160) DEFAULT NULL,
+  last_seen     DATETIME     DEFAULT NULL,
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_ip (ip_address),
+  KEY idx_type   (device_type),
+  KEY idx_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
