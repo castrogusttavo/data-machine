@@ -14,6 +14,9 @@ func MigrateDB(db *sql.DB) error {
 		{"inv_device", sqlCreateDevice},
 		{"inv_hardware_component", sqlCreateHardwareComponent},
 		{"inv_network_device", sqlCreateNetworkDevice},
+		{"inv_antivirus", sqlCreateAntivirus},
+		{"inv_software", sqlCreateSoftware},
+		{"inv_os_update", sqlCreateOSUpdate},
 	}
 
 	for _, s := range stmts {
@@ -110,4 +113,55 @@ CREATE TABLE IF NOT EXISTS inv_network_device (
   UNIQUE KEY uk_ip (ip_address),
   KEY idx_type   (device_type),
   KEY idx_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
+
+const sqlCreateAntivirus = `
+CREATE TABLE IF NOT EXISTS inv_antivirus (
+  id           BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+  device_id    BIGINT(20) UNSIGNED NOT NULL,
+  product_name VARCHAR(160) DEFAULT NULL,
+  is_enabled   TINYINT(1)   NOT NULL DEFAULT 0,
+  is_uptodate  TINYINT(1)   NOT NULL DEFAULT 0,
+  status       VARCHAR(20)  NOT NULL DEFAULT 'unknown',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_device (device_id),
+  CONSTRAINT fk_av_device FOREIGN KEY (device_id)
+    REFERENCES inv_device (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
+
+const sqlCreateSoftware = `
+CREATE TABLE IF NOT EXISTS inv_software (
+  id            BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+  device_id     BIGINT(20) UNSIGNED NOT NULL,
+  software_name VARCHAR(255) DEFAULT NULL,
+  version       VARCHAR(120) DEFAULT NULL,
+  publisher     VARCHAR(160) DEFAULT NULL,
+  install_date  VARCHAR(20)  DEFAULT NULL,
+  install_path  VARCHAR(500) DEFAULT NULL,
+  size_mb       DECIMAL(10,2) DEFAULT NULL,
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_device (device_id),
+  KEY idx_name   (software_name),
+  CONSTRAINT fk_sw_device FOREIGN KEY (device_id)
+    REFERENCES inv_device (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`
+
+const sqlCreateOSUpdate = `
+CREATE TABLE IF NOT EXISTS inv_os_update (
+  id           BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+  device_id    BIGINT(20) UNSIGNED NOT NULL,
+  update_id    VARCHAR(120) DEFAULT NULL,
+  description  VARCHAR(255) DEFAULT NULL,
+  install_date VARCHAR(30)  DEFAULT NULL,
+  status       VARCHAR(20)  NOT NULL DEFAULT 'installed',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_device (device_id),
+  CONSTRAINT fk_update_device FOREIGN KEY (device_id)
+    REFERENCES inv_device (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`

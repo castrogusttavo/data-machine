@@ -62,6 +62,29 @@ type NetworkDevice struct {
 	DiscoveredBy string
 }
 
+type AntivirusInfo struct {
+	ProductName string
+	IsEnabled   bool
+	IsUpToDate  bool
+	Status      string // "active", "inactive", "not_found"
+}
+
+type SoftwareInfo struct {
+	Name        string
+	Version     string
+	Publisher   string
+	InstallDate string
+	InstallPath string
+	SizeMB      float64
+}
+
+type OSUpdate struct {
+	UpdateID    string
+	Description string
+	InstallDate string
+	Status      string // "installed", "available"
+}
+
 type DBConfig struct {
 	Driver   string `json:"driver"`
 	Host     string `json:"host"`

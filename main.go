@@ -76,6 +76,21 @@ func main() {
 	hwComponents := CollectHardwareInventory()
 	log.Printf("%d componentes de hardware detectados", len(hwComponents))
 
+	// ---------------------------------------------------- antivírus
+	log.Println("Coletando status de antivírus...")
+	avList := CollectAntivirus()
+	log.Printf("%d produto(s) de antivírus detectado(s)", len(avList))
+
+	// ---------------------------------------------------- software instalado
+	log.Println("Coletando inventário de software...")
+	swList := CollectSoftwareInventory()
+	log.Printf("%d software(s) detectado(s)", len(swList))
+
+	// ---------------------------------------------------- atualizações do SO
+	log.Println("Coletando atualizações do SO...")
+	osUpdates := CollectOSUpdates()
+	log.Printf("%d atualização(ões) detectada(s)", len(osUpdates))
+
 	// ---------------------------------------------------- persistência
 	deviceID, err := UpsertDevice(db, sysInfo)
 	if err != nil {
@@ -85,6 +100,18 @@ func main() {
 
 	if err := UpsertHardwareComponents(db, deviceID, hwComponents); err != nil {
 		log.Printf("Aviso (hardware): %v", err)
+	}
+
+	if err := UpsertAntivirus(db, deviceID, avList); err != nil {
+		log.Printf("Aviso (antivírus): %v", err)
+	}
+
+	if err := UpsertSoftwareInventory(db, deviceID, swList); err != nil {
+		log.Printf("Aviso (software): %v", err)
+	}
+
+	if err := UpsertOSUpdates(db, deviceID, osUpdates); err != nil {
+		log.Printf("Aviso (updates): %v", err)
 	}
 
 	if err := SyncWithCI(db, deviceID, sysInfo); err != nil {
@@ -138,7 +165,7 @@ func main() {
 	}
 
 	// ----------------------------------------------------------------- resumo
-	printSummary(sysInfo, hwComponents, isMaster)
+	printSummary(sysInfo, hwComponents, avList, swList, osUpdates, isMaster)
 }
 
 // ---------------------------------------------------------------------------
@@ -150,7 +177,7 @@ func banner() {
 	fmt.Println()
 }
 
-func printSummary(info *SystemInfo, hw []HardwareComponent, isMaster bool) {
+func printSummary(info *SystemInfo, hw []HardwareComponent, av []AntivirusInfo, sw []SoftwareInfo, updates []OSUpdate, isMaster bool) {
 	masterStr := "Não"
 	if isMaster {
 		masterStr = "Sim (varredura de rede ativa)"
@@ -160,6 +187,17 @@ func printSummary(info *SystemInfo, hw []HardwareComponent, isMaster bool) {
 	counts := make(map[string]int)
 	for _, c := range hw {
 		counts[c.ComponentType]++
+	}
+
+	// Conta updates por status
+	updInstalled := 0
+	updAvailable := 0
+	for _, u := range updates {
+		if u.Status == "installed" {
+			updInstalled++
+		} else {
+			updAvailable++
+		}
 	}
 
 	fmt.Println()
@@ -178,6 +216,16 @@ func printSummary(info *SystemInfo, hw []HardwareComponent, isMaster bool) {
 			fmt.Printf("    %-14s: %d\n", t, n)
 		}
 	}
+	fmt.Printf("  Antivírus    : %d produto(s)\n", len(av))
+	for _, a := range av {
+		fmt.Printf("    %-20s: %s\n", a.ProductName, a.Status)
+	}
+	fmt.Printf("  Software     : %d programa(s)\n", len(sw))
+	fmt.Printf("  Updates SO   : %d total", len(updates))
+	if len(updates) > 0 {
+		fmt.Printf(" (instalados: %d, disponíveis: %d)", updInstalled, updAvailable)
+	}
+	fmt.Println()
 	fmt.Printf("  MASTER       : %s\n", masterStr)
 	fmt.Println("══════════════════════════════════════════════")
 	fmt.Println()

@@ -209,6 +209,121 @@ func SyncWithCI(db *sql.DB, deviceID int64, info *SystemInfo) error {
 }
 
 // ---------------------------------------------------------------------------
+// inv_antivirus
+// ---------------------------------------------------------------------------
+
+// UpsertAntivirus apaga e reinsere os registros de antivírus do dispositivo
+func UpsertAntivirus(db *sql.DB, deviceID int64, avList []AntivirusInfo) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM inv_antivirus WHERE device_id = ?`, deviceID); err != nil {
+		return err
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO inv_antivirus (device_id, product_name, is_enabled, is_uptodate, status)
+		VALUES (?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, av := range avList {
+		if _, err := stmt.Exec(deviceID, av.ProductName, av.IsEnabled, av.IsUpToDate, av.Status); err != nil {
+			return fmt.Errorf("inserindo antivírus %s: %w", av.ProductName, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ---------------------------------------------------------------------------
+// inv_software
+// ---------------------------------------------------------------------------
+
+// UpsertSoftwareInventory apaga e reinsere o inventário de software do dispositivo
+func UpsertSoftwareInventory(db *sql.DB, deviceID int64, swList []SoftwareInfo) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM inv_software WHERE device_id = ?`, deviceID); err != nil {
+		return err
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO inv_software
+		  (device_id, software_name, version, publisher, install_date, install_path, size_mb)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, sw := range swList {
+		var sizeMB interface{}
+		if sw.SizeMB > 0 {
+			sizeMB = sw.SizeMB
+		}
+		installDate := sw.InstallDate
+		if installDate == "" {
+			installDate = ""
+		}
+		if _, err := stmt.Exec(deviceID, sw.Name, sw.Version, sw.Publisher,
+			nilIfEmpty(installDate), nilIfEmpty(sw.InstallPath), sizeMB); err != nil {
+			return fmt.Errorf("inserindo software %s: %w", sw.Name, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ---------------------------------------------------------------------------
+// inv_os_update
+// ---------------------------------------------------------------------------
+
+// UpsertOSUpdates apaga e reinsere as atualizações do SO do dispositivo
+func UpsertOSUpdates(db *sql.DB, deviceID int64, updates []OSUpdate) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM inv_os_update WHERE device_id = ?`, deviceID); err != nil {
+		return err
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO inv_os_update (device_id, update_id, description, install_date, status)
+		VALUES (?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, u := range updates {
+		if _, err := stmt.Exec(deviceID, u.UpdateID, u.Description,
+			nilIfEmpty(u.InstallDate), u.Status); err != nil {
+			return fmt.Errorf("inserindo update %s: %w", u.UpdateID, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// nilIfEmpty retorna nil se a string for vazia, caso contrário retorna a string
+func nilIfEmpty(s string) interface{} {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// ---------------------------------------------------------------------------
 // inv_network_device  (usado pelo MASTER)
 // ---------------------------------------------------------------------------
 
