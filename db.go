@@ -36,7 +36,7 @@ func ConnectDB(cfg DBConfig) (*sql.DB, error) {
 
 // CheckIfMaster verifica se esta máquina está configurada como MASTER.
 // Se não existir registro, auto-registra como agente comum.
-func CheckIfMaster(db *sql.DB, mac, hostname string) (bool, *AgentConfig, error) {
+func CheckIfMaster(db *sql.DB, empresaID, mac, hostname string) (bool, *AgentConfig, error) {
 	mac = strings.ToUpper(mac)
 
 	row := db.QueryRow(`
@@ -54,10 +54,10 @@ func CheckIfMaster(db *sql.DB, mac, hostname string) (bool, *AgentConfig, error)
 	if err == sql.ErrNoRows {
 		// Auto-registra a máquina como agente (is_master=0)
 		_, err2 := db.Exec(`
-			INSERT INTO inv_agent_config (hostname, mac_address, is_master, scan_interval_minutes)
-			VALUES (?, ?, 0, 60)
+			INSERT INTO inv_agent_config (empresa_id, hostname, mac_address, is_master, scan_interval_minutes)
+			VALUES (?, ?, ?, 0, 60)
 			ON DUPLICATE KEY UPDATE hostname=VALUES(hostname), updated_at=NOW()`,
-			hostname, mac)
+			empresaID, hostname, mac)
 		if err2 != nil {
 			log.Printf("aviso: auto-registro de agente falhou: %v", err2)
 		}
@@ -74,7 +74,7 @@ func CheckIfMaster(db *sql.DB, mac, hostname string) (bool, *AgentConfig, error)
 // ---------------------------------------------------------------------------
 
 // UpsertDevice insere ou atualiza o registro do dispositivo local
-func UpsertDevice(db *sql.DB, info *SystemInfo) (int64, error) {
+func UpsertDevice(db *sql.DB, empresaID string, info *SystemInfo) (int64, error) {
 	mac := strings.ToUpper(info.PrimaryMAC)
 
 	result, err := db.Exec(`
@@ -94,7 +94,7 @@ func UpsertDevice(db *sql.DB, info *SystemInfo) (int64, error) {
 		  last_seen     = NOW(),
 		  status        = 'online',
 		  updated_at    = NOW()`,
-		EmpresaID, info.Hostname, info.Username, info.PrimaryIP, mac,
+		empresaID, info.Hostname, info.Username, info.PrimaryIP, mac,
 		info.OSName, info.OSVersion, info.OSArch, info.OSBuild, AgentVersion)
 	if err != nil {
 		return 0, err
@@ -118,7 +118,7 @@ func UpsertDevice(db *sql.DB, info *SystemInfo) (int64, error) {
 
 // UpsertHardwareComponents apaga e reinsere os componentes de hardware do dispositivo.
 // A abordagem "delete + insert" garante que hardware removido (ex: pente de RAM) suma do banco.
-func UpsertHardwareComponents(db *sql.DB, deviceID int64, components []HardwareComponent) error {
+func UpsertHardwareComponents(db *sql.DB, empresaID string, deviceID int64, components []HardwareComponent) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -131,8 +131,8 @@ func UpsertHardwareComponents(db *sql.DB, deviceID int64, components []HardwareC
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO inv_hardware_component
-		  (device_id, component_type, manufacturer, model, serial_number, capacity, additional_info)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+		  (device_id, empresa_id, component_type, manufacturer, model, serial_number, capacity, additional_info)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func UpsertHardwareComponents(db *sql.DB, deviceID int64, components []HardwareC
 
 	for _, c := range components {
 		infoJSON, _ := json.Marshal(c.AdditionalInfo)
-		if _, err := stmt.Exec(deviceID, c.ComponentType, c.Manufacturer,
+		if _, err := stmt.Exec(deviceID, empresaID, c.ComponentType, c.Manufacturer,
 			c.Model, c.SerialNumber, c.Capacity, string(infoJSON)); err != nil {
 			return fmt.Errorf("inserindo %s: %w", c.ComponentType, err)
 		}
@@ -154,7 +154,7 @@ func UpsertHardwareComponents(db *sql.DB, deviceID int64, components []HardwareC
 
 // SyncWithCI cria ou atualiza o item de configuração no CMDB do servicedesk.
 // Tenta parear pelo MAC ou IP; se não encontrar, cria um novo CI.
-func SyncWithCI(db *sql.DB, deviceID int64, info *SystemInfo) error {
+func SyncWithCI(db *sql.DB, empresaID string, deviceID int64, info *SystemInfo) error {
 	mac := strings.ToUpper(info.PrimaryMAC)
 
 	// Verifica se o dispositivo já tem CI vinculado
@@ -169,7 +169,7 @@ func SyncWithCI(db *sql.DB, deviceID int64, info *SystemInfo) error {
 		err = db.QueryRow(`
 			SELECT id FROM servicedesk_ci
 			WHERE empresa_id = ? AND (mac = ? OR ip = ?)
-			LIMIT 1`, EmpresaID, mac, info.PrimaryIP).Scan(&ciID)
+			LIMIT 1`, empresaID, mac, info.PrimaryIP).Scan(&ciID)
 
 		if err == sql.ErrNoRows {
 			// Cria novo CI
@@ -177,7 +177,7 @@ func SyncWithCI(db *sql.DB, deviceID int64, info *SystemInfo) error {
 				INSERT INTO servicedesk_ci
 				  (empresa_id, tipo, nome, ip, mac, status, criticidade, identificador, descricao)
 				VALUES (?, 'Workstation', ?, ?, ?, 'ativo', 'baixa', ?, ?)`,
-				EmpresaID, info.Hostname, info.PrimaryIP, mac, info.Hostname,
+				empresaID, info.Hostname, info.PrimaryIP, mac, info.Hostname,
 				fmt.Sprintf("SO: %s %s | Usuário: %s", info.OSName, info.OSVersion, info.Username))
 			if err2 != nil {
 				return fmt.Errorf("criar CI: %w", err2)
@@ -213,7 +213,7 @@ func SyncWithCI(db *sql.DB, deviceID int64, info *SystemInfo) error {
 // ---------------------------------------------------------------------------
 
 // UpsertAntivirus apaga e reinsere os registros de antivírus do dispositivo
-func UpsertAntivirus(db *sql.DB, deviceID int64, avList []AntivirusInfo) error {
+func UpsertAntivirus(db *sql.DB, empresaID string, deviceID int64, avList []AntivirusInfo) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -225,15 +225,15 @@ func UpsertAntivirus(db *sql.DB, deviceID int64, avList []AntivirusInfo) error {
 	}
 
 	stmt, err := tx.Prepare(`
-		INSERT INTO inv_antivirus (device_id, product_name, is_enabled, is_uptodate, status)
-		VALUES (?, ?, ?, ?, ?)`)
+		INSERT INTO inv_antivirus (device_id, empresa_id, product_name, is_enabled, is_uptodate, status)
+		VALUES (?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 
 	for _, av := range avList {
-		if _, err := stmt.Exec(deviceID, av.ProductName, av.IsEnabled, av.IsUpToDate, av.Status); err != nil {
+		if _, err := stmt.Exec(deviceID, empresaID, av.ProductName, av.IsEnabled, av.IsUpToDate, av.Status); err != nil {
 			return fmt.Errorf("inserindo antivírus %s: %w", av.ProductName, err)
 		}
 	}
@@ -245,7 +245,7 @@ func UpsertAntivirus(db *sql.DB, deviceID int64, avList []AntivirusInfo) error {
 // ---------------------------------------------------------------------------
 
 // UpsertSoftwareInventory apaga e reinsere o inventário de software do dispositivo
-func UpsertSoftwareInventory(db *sql.DB, deviceID int64, swList []SoftwareInfo) error {
+func UpsertSoftwareInventory(db *sql.DB, empresaID string, deviceID int64, swList []SoftwareInfo) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -258,8 +258,8 @@ func UpsertSoftwareInventory(db *sql.DB, deviceID int64, swList []SoftwareInfo) 
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO inv_software
-		  (device_id, software_name, version, publisher, install_date, install_path, size_mb)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+		  (device_id, empresa_id, software_name, version, publisher, install_date, install_path, size_mb)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func UpsertSoftwareInventory(db *sql.DB, deviceID int64, swList []SoftwareInfo) 
 		if installDate == "" {
 			installDate = ""
 		}
-		if _, err := stmt.Exec(deviceID, sw.Name, sw.Version, sw.Publisher,
+		if _, err := stmt.Exec(deviceID, empresaID, sw.Name, sw.Version, sw.Publisher,
 			nilIfEmpty(installDate), nilIfEmpty(sw.InstallPath), sizeMB); err != nil {
 			return fmt.Errorf("inserindo software %s: %w", sw.Name, err)
 		}
@@ -287,7 +287,7 @@ func UpsertSoftwareInventory(db *sql.DB, deviceID int64, swList []SoftwareInfo) 
 // ---------------------------------------------------------------------------
 
 // UpsertOSUpdates apaga e reinsere as atualizações do SO do dispositivo
-func UpsertOSUpdates(db *sql.DB, deviceID int64, updates []OSUpdate) error {
+func UpsertOSUpdates(db *sql.DB, empresaID string, deviceID int64, updates []OSUpdate) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -299,15 +299,15 @@ func UpsertOSUpdates(db *sql.DB, deviceID int64, updates []OSUpdate) error {
 	}
 
 	stmt, err := tx.Prepare(`
-		INSERT INTO inv_os_update (device_id, update_id, description, install_date, status)
-		VALUES (?, ?, ?, ?, ?)`)
+		INSERT INTO inv_os_update (device_id, empresa_id, update_id, description, install_date, status)
+		VALUES (?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 
 	for _, u := range updates {
-		if _, err := stmt.Exec(deviceID, u.UpdateID, u.Description,
+		if _, err := stmt.Exec(deviceID, empresaID, u.UpdateID, u.Description,
 			nilIfEmpty(u.InstallDate), u.Status); err != nil {
 			return fmt.Errorf("inserindo update %s: %w", u.UpdateID, err)
 		}
@@ -328,7 +328,7 @@ func nilIfEmpty(s string) interface{} {
 // ---------------------------------------------------------------------------
 
 // UpsertNetworkDevice insere ou atualiza um dispositivo descoberto na rede
-func UpsertNetworkDevice(db *sql.DB, dev *NetworkDevice) error {
+func UpsertNetworkDevice(db *sql.DB, empresaID string, dev *NetworkDevice) error {
 	_, err := db.Exec(`
 		INSERT INTO inv_network_device
 		  (empresa_id, device_type, nome, ip_address, mac_address, hostname,
@@ -347,7 +347,7 @@ func UpsertNetworkDevice(db *sql.DB, dev *NetworkDevice) error {
 		  discovered_by = VALUES(discovered_by),
 		  last_seen     = NOW(),
 		  updated_at    = NOW()`,
-		EmpresaID, dev.DeviceType, dev.Name, dev.IPAddress, dev.MACAddress,
+		empresaID, dev.DeviceType, dev.Name, dev.IPAddress, dev.MACAddress,
 		dev.Hostname, dev.Manufacturer, dev.OpenPorts, dev.HTTPTitle,
 		dev.Status, dev.ExtraInfo, dev.DiscoveredBy)
 	return err

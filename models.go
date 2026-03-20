@@ -1,7 +1,6 @@
 package main
 
 const AgentVersion = "1.0.0"
-const EmpresaID = 1
 
 type HardwareComponent struct {
 	ComponentType  string                 `json:"component_type"`
@@ -95,5 +94,6 @@ type DBConfig struct {
 }
 
 type Config struct {
-	Database DBConfig `json:"database"`
+	Database  DBConfig `json:"database"`
+	EmpresaID string   `json:"empresaId"`
 }

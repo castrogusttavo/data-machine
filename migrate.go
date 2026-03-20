@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"log"
+	"strings"
 )
 
 func MigrateDB(db *sql.DB) error {
@@ -25,7 +26,29 @@ func MigrateDB(db *sql.DB) error {
 		}
 		log.Printf("  tabela %s: OK", s.name)
 	}
+
+	// Adiciona empresa_id em tabelas existentes que não tenham a coluna
+	alterStmts := []string{
+		`ALTER TABLE inv_hardware_component ADD COLUMN empresa_id INT(11) NOT NULL DEFAULT 1 AFTER device_id`,
+		`ALTER TABLE inv_antivirus ADD COLUMN empresa_id INT(11) NOT NULL DEFAULT 1 AFTER device_id`,
+		`ALTER TABLE inv_software ADD COLUMN empresa_id INT(11) NOT NULL DEFAULT 1 AFTER device_id`,
+		`ALTER TABLE inv_os_update ADD COLUMN empresa_id INT(11) NOT NULL DEFAULT 1 AFTER device_id`,
+	}
+	for _, stmt := range alterStmts {
+		if _, err := db.Exec(stmt); err != nil {
+			// Ignora erro "Duplicate column name" (coluna já existe)
+			if !isDuplicateColumnError(err) {
+				return err
+			}
+		}
+	}
+
 	return nil
+}
+
+func isDuplicateColumnError(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "Duplicate column name") ||
+		strings.Contains(err.Error(), "1060"))
 }
 
 const sqlCreateAgentConfig = `
@@ -76,6 +99,7 @@ const sqlCreateHardwareComponent = `
 CREATE TABLE IF NOT EXISTS inv_hardware_component (
   id             BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
   device_id      BIGINT(20) UNSIGNED NOT NULL,
+  empresa_id     INT(11)    NOT NULL DEFAULT 1,
   component_type ENUM('cpu','memory','disk','gpu','motherboard','network') NOT NULL,
   manufacturer   VARCHAR(120) DEFAULT NULL,
   model          VARCHAR(160) DEFAULT NULL,
@@ -119,6 +143,7 @@ const sqlCreateAntivirus = `
 CREATE TABLE IF NOT EXISTS inv_antivirus (
   id           BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
   device_id    BIGINT(20) UNSIGNED NOT NULL,
+  empresa_id   INT(11)    NOT NULL DEFAULT 1,
   product_name VARCHAR(160) DEFAULT NULL,
   is_enabled   TINYINT(1)   NOT NULL DEFAULT 0,
   is_uptodate  TINYINT(1)   NOT NULL DEFAULT 0,
@@ -135,6 +160,7 @@ const sqlCreateSoftware = `
 CREATE TABLE IF NOT EXISTS inv_software (
   id            BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
   device_id     BIGINT(20) UNSIGNED NOT NULL,
+  empresa_id    INT(11)    NOT NULL DEFAULT 1,
   software_name VARCHAR(255) DEFAULT NULL,
   version       VARCHAR(120) DEFAULT NULL,
   publisher     VARCHAR(160) DEFAULT NULL,
@@ -154,6 +180,7 @@ const sqlCreateOSUpdate = `
 CREATE TABLE IF NOT EXISTS inv_os_update (
   id           BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
   device_id    BIGINT(20) UNSIGNED NOT NULL,
+  empresa_id   INT(11)    NOT NULL DEFAULT 1,
   update_id    VARCHAR(120) DEFAULT NULL,
   description  VARCHAR(255) DEFAULT NULL,
   install_date VARCHAR(30)  DEFAULT NULL,

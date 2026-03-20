@@ -92,34 +92,34 @@ func main() {
 	log.Printf("%d atualização(ões) detectada(s)", len(osUpdates))
 
 	// ---------------------------------------------------- persistência
-	deviceID, err := UpsertDevice(db, sysInfo)
+	deviceID, err := UpsertDevice(db, cfg.EmpresaID, sysInfo)
 	if err != nil {
 		log.Fatalf("Salvar dispositivo: %v", err)
 	}
 	log.Printf("Dispositivo salvo: id=%d", deviceID)
 
-	if err := UpsertHardwareComponents(db, deviceID, hwComponents); err != nil {
+	if err := UpsertHardwareComponents(db, cfg.EmpresaID, deviceID, hwComponents); err != nil {
 		log.Printf("Aviso (hardware): %v", err)
 	}
 
-	if err := UpsertAntivirus(db, deviceID, avList); err != nil {
+	if err := UpsertAntivirus(db, cfg.EmpresaID, deviceID, avList); err != nil {
 		log.Printf("Aviso (antivírus): %v", err)
 	}
 
-	if err := UpsertSoftwareInventory(db, deviceID, swList); err != nil {
+	if err := UpsertSoftwareInventory(db, cfg.EmpresaID, deviceID, swList); err != nil {
 		log.Printf("Aviso (software): %v", err)
 	}
 
-	if err := UpsertOSUpdates(db, deviceID, osUpdates); err != nil {
+	if err := UpsertOSUpdates(db, cfg.EmpresaID, deviceID, osUpdates); err != nil {
 		log.Printf("Aviso (updates): %v", err)
 	}
 
-	if err := SyncWithCI(db, deviceID, sysInfo); err != nil {
+	if err := SyncWithCI(db, cfg.EmpresaID, deviceID, sysInfo); err != nil {
 		log.Printf("Aviso (CMDB): %v", err)
 	}
 
 	// ------------------------------------------------------ verificação MASTER
-	isMaster, masterCfg, err := CheckIfMaster(db, sysInfo.PrimaryMAC, sysInfo.Hostname)
+	isMaster, masterCfg, err := CheckIfMaster(db, cfg.EmpresaID, sysInfo.PrimaryMAC, sysInfo.Hostname)
 	if err != nil {
 		log.Printf("Aviso (MASTER check): %v", err)
 	}
@@ -161,7 +161,7 @@ func main() {
 			log.Printf("Redes auto-detectadas: %v", networks)
 		}
 
-		RunMasterScan(db, sysInfo.Hostname, sysInfo.PrimaryIP, networks)
+		RunMasterScan(db, cfg.EmpresaID, sysInfo.Hostname, sysInfo.PrimaryIP, networks)
 	}
 
 	// ----------------------------------------------------------------- resumo

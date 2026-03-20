@@ -6,5 +6,6 @@
     "database": "servicedesk",
     "username": "root",
     "password": "sua_senha"
-  }
+  },
+  "empresaId": ""
 }

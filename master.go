@@ -59,7 +59,7 @@ var switchKeywords = []string{
 
 // RunMasterScan descobre dispositivos nas redes informadas e salva no banco.
 // masterIP é o IP da máquina MASTER — usada para excluir o próprio agente dos resultados.
-func RunMasterScan(db *sql.DB, masterHostname, masterIP string, networks []string) {
+func RunMasterScan(db *sql.DB, empresaID, masterHostname, masterIP string, networks []string) {
 	if len(networks) == 0 {
 		log.Println("MASTER: nenhuma rede configurada para varredura")
 		return
@@ -76,7 +76,7 @@ func RunMasterScan(db *sql.DB, masterHostname, masterIP string, networks []strin
 			continue
 		}
 		log.Printf("MASTER: %d hosts a verificar em %s", len(ips), cidr)
-		scanHosts(db, ips, arpCache, masterHostname, masterIP)
+		scanHosts(db, empresaID, ips, arpCache, masterHostname, masterIP)
 	}
 	log.Println("MASTER: varredura de rede concluída")
 }
@@ -85,7 +85,7 @@ func RunMasterScan(db *sql.DB, masterHostname, masterIP string, networks []strin
 // Varredura concorrente de hosts
 // ---------------------------------------------------------------------------
 
-func scanHosts(db *sql.DB, ips []string, arpCache map[string]string, masterHostname, masterIP string) {
+func scanHosts(db *sql.DB, empresaID string, ips []string, arpCache map[string]string, masterHostname, masterIP string) {
 	// ── Fase 1: ping em todos os IPs em paralelo (descobre quem está vivo) ──
 	log.Printf("MASTER: fase 1/2 — ping em %d hosts...", len(ips))
 
@@ -168,7 +168,7 @@ func scanHosts(db *sql.DB, ips []string, arpCache map[string]string, masterHostn
 	// Salva no banco
 	saved := 0
 	for _, dev := range found {
-		if err := UpsertNetworkDevice(db, dev); err != nil {
+		if err := UpsertNetworkDevice(db, empresaID, dev); err != nil {
 			log.Printf("MASTER: erro ao salvar %s: %v", dev.IPAddress, err)
 		} else {
 			saved++
