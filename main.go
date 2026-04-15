@@ -1,7 +1,12 @@
 // inventory-agent — Agente de inventário de hardware e descoberta de rede
 //
 // Uso:
-//   inventory-agent.exe [caminho/para/config.json]
+//   inventory-agent.exe                           → coleta única (duplo-clique / tarefa agendada)
+//   inventory-agent.exe install                   → instala como Serviço Windows
+//   inventory-agent.exe remove                    → remove o Serviço Windows
+//   inventory-agent.exe start                     → inicia o Serviço Windows
+//   inventory-agent.exe stop                      → para o Serviço Windows
+//   inventory-agent.exe -master -network "x.x.x.x/24"  → flags avançadas
 //
 // Modo AGENTE (padrão):
 //   Coleta hardware, SO, IP/MAC/hostname/usuário e envia ao banco.
@@ -22,28 +27,101 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
+const (
+	serviceName = "InventoryAgent"
+	serviceDesc = "Agente de inventário de hardware e descoberta de rede"
+)
+
 func main() {
+	setupFileLogging()
 	log.SetFlags(log.Ldate | log.Ltime)
 	log.SetPrefix("[inventory] ")
 
-	// ------------------------------------------------------------------ flags
-	forceMaster  := flag.Bool("master", false, "Forçar modo MASTER (ignora configuração do banco)")
-	networkFlag  := flag.String("network", "", `Rede(s) a varrer, separadas por vírgula. Ex: -network "192.168.1.0/24,10.0.0.0/24"`)
-	cfgFlag      := flag.String("config", "config.json", "Caminho para o config.json")
+	// ---------------------------------------------------------- Serviço Windows
+	if isWindowsService() {
+		runAsService()
+		return
+	}
+
+	// ----------------------------------------- Comandos de gerência do serviço
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "install":
+			if err := installService(); err != nil {
+				log.Fatalf("Erro ao instalar serviço: %v", err)
+			}
+			fmt.Println("Serviço instalado com sucesso!")
+			return
+		case "remove":
+			if err := removeService(); err != nil {
+				log.Fatalf("Erro ao remover serviço: %v", err)
+			}
+			fmt.Println("Serviço removido com sucesso!")
+			return
+		case "start":
+			if err := startServiceCmd(); err != nil {
+				log.Fatalf("Erro ao iniciar serviço: %v", err)
+			}
+			fmt.Println("Serviço iniciado com sucesso!")
+			return
+		case "stop":
+			if err := stopServiceCmd(); err != nil {
+				log.Fatalf("Erro ao parar serviço: %v", err)
+			}
+			fmt.Println("Serviço parado com sucesso!")
+			return
+		}
+	}
+
+	// ---------------------------------------------------------- Execução direta
+	forceMaster := flag.Bool("master", false, "Forçar modo MASTER (ignora configuração do banco)")
+	networkFlag := flag.String("network", "", `Rede(s) a varrer, separadas por vírgula. Ex: -network "192.168.1.0/24,10.0.0.0/24"`)
+	cfgFlag := flag.String("config", "", "Caminho para o config.json")
 	flag.Parse()
 
-	banner()
+	cfgPath := *cfgFlag
+	if cfgPath == "" {
+		cfgPath = filepath.Join(exeDir(), "config.json")
+	}
 
-	if *forceMaster {
-		log.Println("⚡ Modo MASTER forçado via flag -master")
+	runAgentOnce(cfgPath, *forceMaster, *networkFlag)
+}
+
+// exeDir retorna o diretório onde o executável está localizado.
+func exeDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	return filepath.Dir(exe)
+}
+
+// setupFileLogging redireciona o log para um arquivo ao lado do executável.
+func setupFileLogging() {
+	logPath := filepath.Join(exeDir(), "inventory-agent.log")
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return
+	}
+	log.SetOutput(f)
+}
+
+// runAgentOnce executa uma coleta completa de inventário.
+func runAgentOnce(cfgPath string, forceMaster bool, networkRanges string) {
+	log.Println("Iniciando coleta de inventário...")
+
+	if forceMaster {
+		log.Println("Modo MASTER forçado via flag -master")
 	}
 
 	// ------------------------------------------------------------------ config
-	cfg, err := LoadConfig(*cfgFlag)
+	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
 		log.Fatalf("Configuração: %v", err)
 	}
@@ -124,8 +202,7 @@ func main() {
 		log.Printf("Aviso (MASTER check): %v", err)
 	}
 
-	// Flag -master sobrescreve o banco
-	if *forceMaster {
+	if forceMaster {
 		isMaster = true
 	}
 
@@ -136,17 +213,14 @@ func main() {
 
 		var networks []string
 
-		// Prioridade 1: flag -network passada na linha de comando
-		if *networkFlag != "" {
-			for _, n := range strings.Split(*networkFlag, ",") {
+		if networkRanges != "" {
+			for _, n := range strings.Split(networkRanges, ",") {
 				n = strings.TrimSpace(n)
 				if n != "" {
 					networks = append(networks, n)
 				}
 			}
 			log.Printf("Redes via flag -network: %v", networks)
-
-		// Prioridade 2: network_ranges configurado no banco
 		} else if masterCfg != nil && masterCfg.NetworkRanges != "" {
 			if err := json.Unmarshal([]byte(masterCfg.NetworkRanges), &networks); err != nil {
 				log.Printf("Aviso: network_ranges inválido no banco: %v", err)
@@ -155,7 +229,6 @@ func main() {
 			}
 		}
 
-		// Prioridade 3: auto-detecta pelas interfaces locais
 		if len(networks) == 0 {
 			networks = DetectLocalNetworks(sysInfo.Interfaces)
 			log.Printf("Redes auto-detectadas: %v", networks)
@@ -164,32 +237,10 @@ func main() {
 		RunMasterScan(db, cfg.EmpresaID, sysInfo.Hostname, sysInfo.PrimaryIP, networks)
 	}
 
-	// ----------------------------------------------------------------- resumo
-	printSummary(sysInfo, hwComponents, avList, swList, osUpdates, isMaster)
+	logSummary(sysInfo, hwComponents, avList, swList, osUpdates, isMaster)
 }
 
-// ---------------------------------------------------------------------------
-
-func banner() {
-	fmt.Println("╔════════════════════════════════════════╗")
-	fmt.Println("║     Inventory Agent v" + AgentVersion + "              ║")
-	fmt.Println("╚════════════════════════════════════════╝")
-	fmt.Println()
-}
-
-func printSummary(info *SystemInfo, hw []HardwareComponent, av []AntivirusInfo, sw []SoftwareInfo, updates []OSUpdate, isMaster bool) {
-	masterStr := "Não"
-	if isMaster {
-		masterStr = "Sim (varredura de rede ativa)"
-	}
-
-	// Conta componentes por tipo
-	counts := make(map[string]int)
-	for _, c := range hw {
-		counts[c.ComponentType]++
-	}
-
-	// Conta updates por status
+func logSummary(info *SystemInfo, hw []HardwareComponent, av []AntivirusInfo, sw []SoftwareInfo, updates []OSUpdate, isMaster bool) {
 	updInstalled := 0
 	updAvailable := 0
 	for _, u := range updates {
@@ -200,35 +251,19 @@ func printSummary(info *SystemInfo, hw []HardwareComponent, av []AntivirusInfo, 
 		}
 	}
 
-	fmt.Println()
-	fmt.Println("════════════ RESUMO DO INVENTÁRIO ════════════")
-	fmt.Printf("  Concluído em : %s\n", time.Now().Format("02/01/2006 15:04:05"))
-	fmt.Printf("  Hostname     : %s\n", info.Hostname)
-	fmt.Printf("  Usuário      : %s\n", info.Username)
-	fmt.Printf("  IP principal : %s\n", info.PrimaryIP)
-	fmt.Printf("  MAC principal: %s\n", info.PrimaryMAC)
-	fmt.Printf("  SO           : %s\n", info.OSName)
-	fmt.Printf("  Versão SO    : %s (build %s)\n", info.OSVersion, info.OSBuild)
-	fmt.Printf("  Arquitetura  : %s\n", info.OSArch)
-	fmt.Printf("  Hardware     : %d componentes\n", len(hw))
-	if len(counts) > 0 {
-		for t, n := range counts {
-			fmt.Printf("    %-14s: %d\n", t, n)
-		}
+	log.Println("════════════ RESUMO DO INVENTÁRIO ════════════")
+	log.Printf("  Concluído em : %s", time.Now().Format("02/01/2006 15:04:05"))
+	log.Printf("  Hostname     : %s", info.Hostname)
+	log.Printf("  Usuário      : %s", info.Username)
+	log.Printf("  IP principal : %s", info.PrimaryIP)
+	log.Printf("  MAC principal: %s", info.PrimaryMAC)
+	log.Printf("  SO           : %s", info.OSName)
+	log.Printf("  Hardware     : %d componentes", len(hw))
+	log.Printf("  Antivírus    : %d produto(s)", len(av))
+	log.Printf("  Software     : %d programa(s)", len(sw))
+	log.Printf("  Updates SO   : %d total (instalados: %d, disponíveis: %d)", len(updates), updInstalled, updAvailable)
+	if isMaster {
+		log.Println("  MASTER       : Sim (varredura de rede ativa)")
 	}
-	fmt.Printf("  Antivírus    : %d produto(s)\n", len(av))
-	for _, a := range av {
-		fmt.Printf("    %-20s: %s\n", a.ProductName, a.Status)
-	}
-	fmt.Printf("  Software     : %d programa(s)\n", len(sw))
-	fmt.Printf("  Updates SO   : %d total", len(updates))
-	if len(updates) > 0 {
-		fmt.Printf(" (instalados: %d, disponíveis: %d)", updInstalled, updAvailable)
-	}
-	fmt.Println()
-	fmt.Printf("  MASTER       : %s\n", masterStr)
-	fmt.Println("══════════════════════════════════════════════")
-	fmt.Println()
-	fmt.Println("Pressione ENTER para sair...")
-	fmt.Scanln()
+	log.Println("══════════════════════════════════════════════")
 }

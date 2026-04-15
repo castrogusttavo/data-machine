@@ -40,7 +40,11 @@ jobs:
           CGO_ENABLED: 0
         run: |
           BINARY="inventory-agent-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
-          go build -ldflags="-s -w" -o "$BINARY" .
+          LDFLAGS="-s -w"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            LDFLAGS="$LDFLAGS -H windowsgui"
+          fi
+          go build -ldflags="$LDFLAGS" -o "$BINARY" .
           echo "BINARY=$BINARY" >> "$GITHUB_ENV"
 
       - name: Upload artifact
